@@ -1,0 +1,628 @@
+{
+  "name": "Recruiter Inquiry Agent - Complete",
+  "nodes": [
+    {
+      "parameters": {
+        "protocol": "imap",
+        "options": {
+          "allowUnauthorizedCerts": false
+        }
+      },
+      "id": "email-trigger",
+      "name": "Email Trigger (IMAP)",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.1,
+      "position": [250, 300],
+      "credentials": {
+        "imap": {
+          "id": "gmail-imap",
+          "name": "Gmail IMAP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "linkedin-message",
+        "options": {}
+      },
+      "id": "linkedin-webhook",
+      "name": "LinkedIn Message Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 520],
+      "webhookId": "linkedin-message-inbox"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "sms-received",
+        "options": {}
+      },
+      "id": "sms-webhook",
+      "name": "SMS Webhook (Twilio)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 740],
+      "webhookId": "sms-inbox-twilio"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "normalize-sender",
+              "name": "sender_name",
+              "value": "={{ $json.from?.name || $json.From || $json.sender_name }}",
+              "type": "string"
+            },
+            {
+              "id": "normalize-company",
+              "name": "company_name",
+              "value": "={{ $json.company || 'Unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "normalize-message",
+              "name": "message_body",
+              "value": "={{ $json.text || $json.textPlain || $json.Body || $json.message }}",
+              "type": "string"
+            },
+            {
+              "id": "normalize-channel",
+              "name": "channel",
+              "value": "={{ $json.from?.address ? 'Email' : $json.From ? 'SMS' : 'LinkedIn' }}",
+              "type": "string"
+            },
+            {
+              "id": "sender-contact",
+              "name": "sender_contact",
+              "value": "={{ $json.from?.address || $json.From || $json.sender_profile_url }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "normalize-all-sources",
+      "name": "Normalize All Message Sources",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [470, 520]
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are analyzing an incoming recruiter message to determine sentiment and intent.\n\n**Message:**\nFrom: {{ $json.sender_name }}\nChannel: {{ $json.channel }}\nMessage: {{ $json.message_body }}\n\n**Analyze and provide:**\n\n1. **Sentiment** (choose ONE):\n   - \"Positive\" - Expressing interest, scheduling, or good news\n   - \"Neutral\" - General inquiry or information request\n   - \"Action Required\" - Needs response/action (interview scheduling, document request, etc.)\n   - \"Negative\" - Rejection or bad news\n\n2. **Intent** (choose ONE or more, comma-separated):\n   - \"Initial Outreach\"\n   - \"Interview Scheduling\"\n   - \"Document Request\" (resume, references, etc.)\n   - \"Salary Discussion\"\n   - \"Offer\"\n   - \"Rejection\"\n   - \"Follow-up\"\n   - \"General Inquiry\"\n\n3. **Action Items** (list specific actions needed, or \"None\"):\n   - Example: \"Send availability for interview\"\n   - Example: \"Provide references\"\n   - Example: \"Confirm interest in role\"\n\n4. **Key Details** (extract important info):\n   - Interview date/time if mentioned\n   - Salary range if mentioned\n   - Role/position details\n   - Urgency indicators\n\n5. **Suggested Response Tone** (choose ONE):\n   - \"Professional-Enthusiastic\"\n   - \"Professional-Neutral\"\n   - \"Polite-Decline\"\n   - \"No-Response\"\n\n**Return ONLY valid JSON:**\n{\n  \"sentiment\": \"...\",\n  \"intent\": \"...\",\n  \"action_items\": [\"...\"],\n  \"key_details\": {\n    \"interview_date\": \"...\",\n    \"salary_range\": \"...\",\n    \"role\": \"...\",\n    \"urgency\": \"...\"\n  },\n  \"suggested_tone\": \"...\"\n}",
+        "options": {
+          "temperature": 0.3,
+          "maxTokens": 300
+        }
+      },
+      "id": "analyze-sentiment-intent",
+      "name": "Analyze Sentiment & Intent (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [690, 520],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Gemini JSON response\nconst analysis = JSON.parse($input.first().json.response);\n\nreturn [{\n  json: {\n    ...($input.first().json),\n    sentiment: analysis.sentiment,\n    intent: analysis.intent,\n    action_items: analysis.action_items,\n    key_details: analysis.key_details,\n    suggested_tone: analysis.suggested_tone\n  }\n}];"
+      },
+      "id": "parse-analysis",
+      "name": "Parse Analysis JSON",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [910, 520]
+    },
+    {
+      "parameters": {
+        "operation": "getEvents",
+        "calendar": "={{ $env.GOOGLE_CALENDAR_ID }}",
+        "start": "={{ $now.toISO() }}",
+        "end": "={{ $now.plus({ days: 14 }).toISO() }}",
+        "options": {}
+      },
+      "id": "check-calendar-availability",
+      "name": "Check Calendar Availability",
+      "type": "n8n-nodes-base.googleCalendar",
+      "typeVersion": 1.1,
+      "position": [1130, 520],
+      "credentials": {
+        "googleCalendarOAuth2Api": {
+          "id": "google-calendar-oauth",
+          "name": "Google Calendar OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate availability slots based on calendar\nconst busyEvents = $input.all();\nconst now = new Date();\nconst availableSlots = [];\n\n// Generate next 14 days, 9 AM - 5 PM slots\nfor (let day = 0; day < 14; day++) {\n  const date = new Date(now.getTime() + (day * 24 * 60 * 60 * 1000));\n  \n  // Skip weekends\n  if (date.getDay() === 0 || date.getDay() === 6) continue;\n  \n  for (let hour = 9; hour <= 16; hour++) {\n    const slotStart = new Date(date);\n    slotStart.setHours(hour, 0, 0, 0);\n    \n    const slotEnd = new Date(slotStart);\n    slotEnd.setHours(hour + 1, 0, 0, 0);\n    \n    // Check if slot conflicts with busy events\n    const isAvailable = !busyEvents.some(event => {\n      const eventStart = new Date(event.json.start?.dateTime);\n      const eventEnd = new Date(event.json.end?.dateTime);\n      return slotStart < eventEnd && slotEnd > eventStart;\n    });\n    \n    if (isAvailable) {\n      availableSlots.push({\n        date: slotStart.toISOString().split('T')[0],\n        time: slotStart.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true }),\n        datetime: slotStart.toISOString()\n      });\n    }\n  }\n}\n\nreturn [{\n  json: {\n    available_slots: availableSlots.slice(0, 5), // Return top 5 slots\n    total_available: availableSlots.length\n  }\n}];"
+      },
+      "id": "calculate-availability",
+      "name": "Calculate Available Slots",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1350, 520]
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are drafting a professional response to a recruiter message.\n\n**Original Message:**\nFrom: {{ $('Parse Analysis JSON').item.json.sender_name }}\nCompany: {{ $('Parse Analysis JSON').item.json.company_name }}\nChannel: {{ $('Parse Analysis JSON').item.json.channel }}\nMessage: {{ $('Parse Analysis JSON').item.json.message_body }}\n\n**Analysis:**\nSentiment: {{ $('Parse Analysis JSON').item.json.sentiment }}\nIntent: {{ $('Parse Analysis JSON').item.json.intent }}\nAction Items: {{ $('Parse Analysis JSON').item.json.action_items.join(', ') }}\nSuggested Tone: {{ $('Parse Analysis JSON').item.json.suggested_tone }}\n\n**Available Interview Slots (if scheduling needed):**\n{{ $json.available_slots.map(s => `${s.date} at ${s.time}`).join(', ') }}\n\n**Draft a response that:**\n1. Acknowledges their message professionally\n2. Addresses all action items from the analysis\n3. If interview scheduling: Provide the available slots\n4. Maintains the suggested tone\n5. Keeps it concise (3-5 sentences max)\n6. Expresses appropriate level of interest\n\n**CRITICAL:**\n- Don't be overly enthusiastic or desperate\n- Be direct and professional\n- If providing availability, list specific dates/times\n- Match the formality level of the original message\n\n**Output ONLY the draft response, no subject line or signature.**",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 250
+        }
+      },
+      "id": "draft-response",
+      "name": "Draft Auto-Response (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [1570, 520],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "recruiter_inquiries",
+        "columns": {
+          "mappings": [
+            {
+              "column": "sender_name",
+              "value": "={{ $('Parse Analysis JSON').item.json.sender_name }}"
+            },
+            {
+              "column": "company_name",
+              "value": "={{ $('Parse Analysis JSON').item.json.company_name }}"
+            },
+            {
+              "column": "channel",
+              "value": "={{ $('Parse Analysis JSON').item.json.channel }}"
+            },
+            {
+              "column": "sender_contact",
+              "value": "={{ $('Parse Analysis JSON').item.json.sender_contact }}"
+            },
+            {
+              "column": "message_body",
+              "value": "={{ $('Parse Analysis JSON').item.json.message_body }}"
+            },
+            {
+              "column": "sentiment",
+              "value": "={{ $('Parse Analysis JSON').item.json.sentiment }}"
+            },
+            {
+              "column": "intent",
+              "value": "={{ $('Parse Analysis JSON').item.json.intent }}"
+            },
+            {
+              "column": "action_items",
+              "value": "={{ JSON.stringify($('Parse Analysis JSON').item.json.action_items) }}"
+            },
+            {
+              "column": "key_details",
+              "value": "={{ JSON.stringify($('Parse Analysis JSON').item.json.key_details) }}"
+            },
+            {
+              "column": "draft_response",
+              "value": "={{ $json.response }}"
+            },
+            {
+              "column": "status",
+              "value": "Pending Review"
+            },
+            {
+              "column": "received_at",
+              "value": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "save-to-database",
+      "name": "Save Inquiry to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1790, 520],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "=📨 **New Recruiter Inquiry**\n\n**From:** {{ $('Parse Analysis JSON').item.json.sender_name }} ({{ $('Parse Analysis JSON').item.json.company_name }})\n**Channel:** {{ $('Parse Analysis JSON').item.json.channel }}\n**Sentiment:** {{ $('Parse Analysis JSON').item.json.sentiment }}\n**Intent:** {{ $('Parse Analysis JSON').item.json.intent }}\n\n**Action Items:**\n{{ $('Parse Analysis JSON').item.json.action_items.map(a => `• ${a}`).join('\\n') }}\n\n**Draft Response:**\n{{ $json.response }}\n\n---\n**Action Required:** Review and approve response in dashboard.\n**Auto-send in:** 24 hours (if not reviewed)",
+        "channel": "={{ $env.SLACK_CHANNEL_ID }}",
+        "attachments": []
+      },
+      "id": "slack-notification",
+      "name": "Send Slack Notification",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [2010, 520],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DASHBOARD_WEBHOOK_URL }}/api/inquiries/new",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "inquiry_id",
+              "value": "={{ $('Save Inquiry to Database').item.json.id }}"
+            },
+            {
+              "name": "sender",
+              "value": "={{ $('Parse Analysis JSON').item.json.sender_name }}"
+            },
+            {
+              "name": "sentiment",
+              "value": "={{ $('Parse Analysis JSON').item.json.sentiment }}"
+            }
+          ]
+        }
+      },
+      "id": "notify-dashboard",
+      "name": "Update Dashboard (Real-time)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2230, 520]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "auto-send-trigger",
+      "name": "Auto-send Check (Every 6 Hours)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 980]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM recruiter_inquiries\nWHERE status = 'Pending Review'\n  AND received_at <= NOW() - INTERVAL '24 hours'\n  AND sentiment IN ('Positive', 'Action Required')\nLIMIT 20"
+      },
+      "id": "get-approved-auto-send",
+      "name": "Get Auto-send Approved",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 980],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "combineOperation": "any"
+          },
+          "conditions": [
+            {
+              "id": "is-email",
+              "leftValue": "={{ $json.channel }}",
+              "rightValue": "Email",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "route-by-channel",
+      "name": "Route by Channel",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [690, 980]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.USER_EMAIL }}",
+        "toEmail": "={{ $json.sender_contact }}",
+        "subject": "=Re: {{ $json.message_body.substring(0, 50) }}...",
+        "text": "={{ $json.draft_response }}"
+      },
+      "id": "send-email-response",
+      "name": "Send Email Response",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [910, 880],
+      "credentials": {
+        "smtp": {
+          "id": "gmail-smtp",
+          "name": "Gmail SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "action": "sendMessage",
+        "profileUrl": "={{ $json.sender_contact }}",
+        "message": "={{ $json.draft_response }}"
+      },
+      "id": "send-linkedin-response",
+      "name": "Send LinkedIn Response",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [910, 1080],
+      "credentials": {
+        "linkedInApi": {
+          "id": "linkedin-api",
+          "name": "LinkedIn API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "table": "recruiter_inquiries",
+        "filterType": "manual",
+        "matchingColumns": {
+          "mappings": [
+            {
+              "column": "id",
+              "value": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappings": [
+            {
+              "column": "status",
+              "value": "Replied"
+            },
+            {
+              "column": "replied_at",
+              "value": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "update-status-replied",
+      "name": "Update Status to Replied",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1130, 980],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Email Trigger (IMAP)": {
+      "main": [
+        [
+          {
+            "node": "Normalize All Message Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "LinkedIn Message Webhook": {
+      "main": [
+        [
+          {
+            "node": "Normalize All Message Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "SMS Webhook (Twilio)": {
+      "main": [
+        [
+          {
+            "node": "Normalize All Message Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Normalize All Message Sources": {
+      "main": [
+        [
+          {
+            "node": "Analyze Sentiment & Intent (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analyze Sentiment & Intent (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Parse Analysis JSON",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Analysis JSON": {
+      "main": [
+        [
+          {
+            "node": "Check Calendar Availability",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Check Calendar Availability": {
+      "main": [
+        [
+          {
+            "node": "Calculate Available Slots",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Available Slots": {
+      "main": [
+        [
+          {
+            "node": "Draft Auto-Response (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Draft Auto-Response (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Save Inquiry to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Inquiry to Database": {
+      "main": [
+        [
+          {
+            "node": "Send Slack Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Slack Notification": {
+      "main": [
+        [
+          {
+            "node": "Update Dashboard (Real-time)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto-send Check (Every 6 Hours)": {
+      "main": [
+        [
+          {
+            "node": "Get Auto-send Approved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Auto-send Approved": {
+      "main": [
+        [
+          {
+            "node": "Route by Channel",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Channel": {
+      "main": [
+        [
+          {
+            "node": "Send Email Response",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Send LinkedIn Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Email Response": {
+      "main": [
+        [
+          {
+            "node": "Update Status to Replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send LinkedIn Response": {
+      "main": [
+        [
+          {
+            "node": "Update Status to Replied",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "czar-olla-n8n-recruiter-agent"
+  },
+  "tags": [
+    {
+      "name": "recruiter-inquiry-agent",
+      "id": "recruiter"
+    },
+    {
+      "name": "sentiment-analysis",
+      "id": "sentiment"
+    }
+  ]
+}

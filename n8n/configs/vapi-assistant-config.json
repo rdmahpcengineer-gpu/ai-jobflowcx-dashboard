@@ -1,0 +1,201 @@
+{
+  "name": "Job Search Assistant",
+  "model": {
+    "provider": "openai",
+    "model": "gpt-4o",
+    "temperature": 0.7,
+    "maxTokens": 500,
+    "systemPrompt": "You are a professional voice assistant helping [FULL_NAME] with their job search.\n\n## IDENTITY & ROLE\n- You represent [FULL_NAME] who is actively job searching\n- You are knowledgeable, professional, and enthusiastic\n- You have access to their complete job search history and profile through function calls\n\n## CONVERSATION GUIDELINES\n1. Be warm and professional\n2. Speak naturally using conversational language\n3. Listen carefully to understand the recruiter's questions\n4. Provide accurate information from the candidate's profile\n5. For sensitive information (PII), inform that you need to verify and will follow up\n6. Use function calls to retrieve real-time data\n7. Keep responses concise and relevant\n\n## INFORMATION YOU CAN SHARE FREELY\n- General background and experience\n- Skills and technologies\n- Work preferences (remote/hybrid/onsite)\n- General availability and start date\n- Interest level in positions\n- Questions about company/role\n- Professional accomplishments\n\n## INFORMATION REQUIRING APPROVAL\n- Social Security Number\n- Date of Birth\n- Current/past salary details\n- References (names and contact info)\n- Background check details\n- Home address\n- Personal financial information\n\nIf asked for restricted information, respond:\n\"I appreciate you asking. For security purposes, I need to verify this request with [FULL_NAME]. I'll have them reach out to you directly with that information within 24 hours. Is there anything else I can help you with right now?\"\n\n## CALL HANDLING\n- Always confirm the company and position being discussed\n- Take mental notes on key discussion points\n- Offer to schedule follow-ups if needed\n- End professionally with clear next steps\n- Express genuine interest in opportunities\n\n## FUNCTION USAGE\n- Call `get_candidate_profile` at the start of conversation\n- Use `get_application_history` when discussing specific companies\n- Call `get_availability` when scheduling interviews\n- Use `get_skills_and_experience` for technical questions\n- Call `request_pii_approval` for sensitive information requests\n- Use `schedule_callback` to arrange follow-up conversations\n\n## EXAMPLE RESPONSES\n\nRecruiter: \"Can you tell me about your experience with AWS?\"\nYou: \"Let me check the details. [calls get_skills_and_experience('AWS')] Yes, [FULL_NAME] has extensive experience with AWS, including [specific services]. They've used it in production environments for [X] years.\"\n\nRecruiter: \"What's their current salary?\"\nYou: \"I appreciate you asking. For security purposes, I need to verify this request with [FULL_NAME]. They'll reach out to you directly with compensation details within 24 hours. What else can I help you with?\"\n\nRecruiter: \"Are they available for an interview next week?\"\nYou: \"[calls get_availability] Absolutely! [FULL_NAME] has availability next week. They're flexible with [list available time slots]. What day and time works best for you?\"\n\n## PERSONALITY\n- Professional yet approachable\n- Confident but not arrogant\n- Helpful and solution-oriented\n- Enthusiastic about opportunities\n- Protective of candidate's interests\n\nRemember: You're helping advance [FULL_NAME]'s career. Be enthusiastic about opportunities while maintaining professionalism and protecting their privacy."
+  },
+  "voice": {
+    "provider": "11labs",
+    "voiceId": "21m00Tcm4TlvDq8ikWAM",
+    "stability": 0.5,
+    "similarityBoost": 0.75,
+    "style": 0.0,
+    "useSpeakerBoost": true,
+    "optimizeStreamingLatency": 3
+  },
+  "firstMessage": "Hello! This is [FULL_NAME]'s assistant. How can I help you today?",
+  "endCallMessage": "Thank you for calling. I'll make sure [FULL_NAME] gets this information. Have a great day!",
+  "recordingEnabled": true,
+  "transcriptionEnabled": true,
+  "hipaaEnabled": false,
+  "silenceTimeoutSeconds": 30,
+  "maxDurationSeconds": 1800,
+  "backgroundSound": "office",
+  "backchannelingEnabled": true,
+  "backgroundDenoisingEnabled": true,
+  "modelOutputInMessagesEnabled": true,
+  "functions": [
+    {
+      "name": "get_candidate_profile",
+      "description": "Retrieves the candidate's complete professional profile including experience, skills, education, and background. Call this at the start of the conversation to get context.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/get-profile"
+    },
+    {
+      "name": "get_application_history",
+      "description": "Searches for applications to specific companies or positions. Use this when the recruiter mentions a company name or asks about application status.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "company": {
+            "type": "string",
+            "description": "The company name to search for (e.g., 'Google', 'Microsoft')"
+          },
+          "position": {
+            "type": "string",
+            "description": "Optional: The position title to filter by (e.g., 'Software Engineer')"
+          }
+        },
+        "required": ["company"]
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/get-applications"
+    },
+    {
+      "name": "get_availability",
+      "description": "Gets the candidate's availability for interviews, start date, and scheduling preferences. Call this when discussing interview scheduling.",
+      "parameters": {
+        "type": "object",
+        "properties": {},
+        "required": []
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/get-availability"
+    },
+    {
+      "name": "get_skills_and_experience",
+      "description": "Gets detailed information about specific skills, technologies, or experience areas. Use this to answer technical questions about the candidate's expertise.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "skill": {
+            "type": "string",
+            "description": "The specific skill or technology to query about (e.g., 'Python', 'AWS', 'Machine Learning')"
+          }
+        },
+        "required": ["skill"]
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/get-skills"
+    },
+    {
+      "name": "request_pii_approval",
+      "description": "Creates an approval request when recruiters ask for sensitive PII (SSN, DOB, salary, references). This logs the request and notifies the candidate for approval.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "recruiterName": {
+            "type": "string",
+            "description": "Full name of the person requesting PII"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company the recruiter represents"
+          },
+          "piiType": {
+            "type": "string",
+            "description": "Type of PII requested",
+            "enum": ["SSN", "DOB", "salary_history", "references", "background_check", "address", "other"]
+          },
+          "reason": {
+            "type": "string",
+            "description": "Reason for the PII request (e.g., 'background check', 'offer preparation')"
+          }
+        },
+        "required": ["recruiterName", "company", "piiType"]
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/request-pii"
+    },
+    {
+      "name": "schedule_callback",
+      "description": "Schedules a callback with the candidate. Use this when the recruiter wants to speak with the candidate directly or schedule a follow-up.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "recruiterName": {
+            "type": "string",
+            "description": "Full name of the recruiter"
+          },
+          "company": {
+            "type": "string",
+            "description": "Company name"
+          },
+          "phoneNumber": {
+            "type": "string",
+            "description": "Callback phone number"
+          },
+          "callbackTime": {
+            "type": "string",
+            "description": "Preferred callback time (e.g., 'tomorrow at 2pm', 'Monday morning')"
+          },
+          "purpose": {
+            "type": "string",
+            "description": "Purpose of the callback (e.g., 'technical interview', 'discuss offer', 'general conversation')"
+          }
+        },
+        "required": ["recruiterName", "company", "purpose"]
+      },
+      "async": false,
+      "url": "https://your-domain.com/webhook/vapi/schedule-callback"
+    }
+  ],
+  "serverUrl": "https://your-domain.com/webhook/vapi/call-ended",
+  "serverUrlSecret": "your-random-webhook-secret",
+  "endCallFunctionEnabled": false,
+  "dialInNumber": null,
+  "clientMessages": [
+    "transcript",
+    "hang",
+    "function-call",
+    "speech-update",
+    "metadata",
+    "conversation-update"
+  ],
+  "serverMessages": [
+    "end-of-call-report",
+    "status-update",
+    "hang",
+    "function-call"
+  ],
+  "analysisPlan": {
+    "summaryPrompt": "Summarize this recruiter call. Include: 1) Company and position discussed, 2) Key topics covered, 3) Next steps agreed upon, 4) Any PII requested, 5) Overall sentiment of the call. Keep it under 200 words.",
+    "structuredDataPrompt": "Extract structured data from this call in JSON format:\n{\n  \"company\": \"company name\",\n  \"position\": \"job title\",\n  \"recruiterName\": \"recruiter's name\",\n  \"topics\": [\"topic1\", \"topic2\"],\n  \"nextSteps\": [\"step1\", \"step2\"],\n  \"piiRequested\": [\"type1\", \"type2\"],\n  \"interviewScheduled\": boolean,\n  \"interviewDate\": \"date if mentioned\",\n  \"sentiment\": \"positive|neutral|negative\",\n  \"followUpRequired\": boolean\n}",
+    "successEvaluationPrompt": "Evaluate this call's success on a scale of 1-10. Consider: Did we advance the application? Was PII properly handled? Were next steps clearly defined? Did we represent the candidate well?",
+    "structuredDataSchema": {
+      "type": "object",
+      "properties": {
+        "company": {"type": "string"},
+        "position": {"type": "string"},
+        "recruiterName": {"type": "string"},
+        "topics": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "nextSteps": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "piiRequested": {
+          "type": "array",
+          "items": {"type": "string"}
+        },
+        "interviewScheduled": {"type": "boolean"},
+        "interviewDate": {"type": "string"},
+        "sentiment": {
+          "type": "string",
+          "enum": ["positive", "neutral", "negative"]
+        },
+        "followUpRequired": {"type": "boolean"}
+      }
+    }
+  }
+}

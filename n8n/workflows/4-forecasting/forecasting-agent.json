@@ -1,0 +1,357 @@
+{
+  "name": "Forecasting Agent - Career Pipeline Analytics",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 0 * * *"
+            }
+          ]
+        }
+      },
+      "id": "daily-midnight-trigger",
+      "name": "Daily Trigger (Midnight)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  status,\n  COUNT(*) as count,\n  AVG(EXTRACT(EPOCH FROM (COALESCE(updated_at, NOW()) - applied_at)) / 86400) as avg_days_in_stage\nFROM applications\nWHERE applied_at >= NOW() - INTERVAL '90 days'\nGROUP BY status\nORDER BY \n  CASE status\n    WHEN 'Applied' THEN 1\n    WHEN 'Screening' THEN 2\n    WHEN 'Interview' THEN 3\n    WHEN 'Offer' THEN 4\n    WHEN 'Rejected' THEN 5\n    WHEN 'Ghosted' THEN 6\n  END"
+      },
+      "id": "aggregate-by-status",
+      "name": "Aggregate Applications by Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 300],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  DATE(applied_at) as date,\n  COUNT(*) as total_applications\nFROM applications\nWHERE applied_at >= NOW() - INTERVAL '30 days'\nGROUP BY DATE(applied_at)\nORDER BY date DESC"
+      },
+      "id": "application-velocity",
+      "name": "Calculate Application Velocity",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 520],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT \n  status,\n  applied_at,\n  updated_at,\n  EXTRACT(EPOCH FROM (COALESCE(updated_at, NOW()) - applied_at)) / 86400 as days_in_funnel\nFROM applications\nWHERE applied_at >= NOW() - INTERVAL '90 days'\n  AND status IN ('Screening', 'Interview', 'Offer')\nORDER BY applied_at DESC"
+      },
+      "id": "funnel-conversion-data",
+      "name": "Get Funnel Conversion Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 740],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {},
+      "id": "merge-analytics-data",
+      "name": "Merge All Analytics Data",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [690, 520]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process funnel analytics\nconst statusData = $input.first().json;\nconst velocityData = $input.all().find(i => i.json.total_applications)?json || [];\nconst funnelData = $input.all().find(i => i.json.days_in_funnel)?.json || [];\n\n// Calculate conversion rates\nconst applied = statusData.find(s => s.status === 'Applied')?.count || 0;\nconst screening = statusData.find(s => s.status === 'Screening')?.count || 0;\nconst interview = statusData.find(s => s.status === 'Interview')?.count || 0;\nconst offers = statusData.find(s => s.status === 'Offer')?.count || 0;\n\nconst screeningRate = applied > 0 ? (screening / applied) * 100 : 0;\nconst interviewRate = screening > 0 ? (interview / screening) * 100 : 0;\nconst offerRate = interview > 0 ? (offers / interview) * 100 : 0;\n\n// Calculate average days between stages\nconst avgDaysToScreening = statusData.find(s => s.status === 'Screening')?.avg_days_in_stage || 7;\nconst avgDaysToInterview = statusData.find(s => s.status === 'Interview')?.avg_days_in_stage || 14;\nconst avgDaysToOffer = statusData.find(s => s.status === 'Offer')?.avg_days_in_stage || 21;\n\n// Calculate application velocity (apps per day)\nconst totalApps = velocityData.reduce((sum, d) => sum + d.total_applications, 0);\nconst daysTracked = velocityData.length || 1;\nconst appsPerDay = totalApps / daysTracked;\n\n// Forecast logic\nconst currentInPipeline = screening + interview;\nconst projectedOffers = Math.round(currentInPipeline * (offerRate / 100));\n\n// Estimate days to next offer\nconst avgDaysToOffer_total = avgDaysToScreening + avgDaysToInterview + avgDaysToOffer;\nconst estimatedDaysToNextOffer = avgDaysToOffer_total;\n\n// Calculate projected offer date\nconst today = new Date();\nconst projectedOfferDate = new Date(today.getTime() + (estimatedDaysToNextOffer * 24 * 60 * 60 * 1000));\n\n// Generate forecast datapoints for chart (next 60 days)\nconst forecastDatapoints = [];\nfor (let i = 0; i <= 60; i += 5) {\n  const date = new Date(today.getTime() + (i * 24 * 60 * 60 * 1000));\n  const projectedApps = Math.round(applied + (appsPerDay * i));\n  const projectedInterviews = Math.round(interview + ((appsPerDay * i) * (interviewRate / 100)));\n  const projectedOffersAtDate = Math.round((appsPerDay * i) * (offerRate / 100));\n  \n  // Calculate probability based on funnel position\n  const probability = Math.min(95, 10 + (i / 60) * 85); // Asymptotic growth to 95%\n  \n  forecastDatapoints.push({\n    date: date.toISOString().split('T')[0],\n    total_applications: projectedApps,\n    interviews_scheduled: projectedInterviews,\n    offers_received: projectedOffersAtDate,\n    probability: Math.round(probability)\n  });\n}\n\n// Return comprehensive forecast\nreturn [{\n  json: {\n    generated_at: new Date().toISOString(),\n    current_metrics: {\n      total_applied: applied,\n      total_screening: screening,\n      total_interviews: interview,\n      total_offers: offers,\n      screening_rate: Math.round(screeningRate * 10) / 10,\n      interview_rate: Math.round(interviewRate * 10) / 10,\n      offer_rate: Math.round(offerRate * 10) / 10\n    },\n    velocity_metrics: {\n      apps_per_day: Math.round(appsPerDay * 10) / 10,\n      avg_days_to_screening: Math.round(avgDaysToScreening),\n      avg_days_to_interview: Math.round(avgDaysToInterview),\n      avg_days_to_offer: Math.round(avgDaysToOffer)\n    },\n    forecast: {\n      projected_offers_from_current_pipeline: projectedOffers,\n      estimated_days_to_next_offer: Math.round(estimatedDaysToNextOffer),\n      projected_offer_date: projectedOfferDate.toISOString().split('T')[0],\n      confidence_level: offerRate > 5 ? 'High' : offerRate > 2 ? 'Medium' : 'Low'\n    },\n    forecast_datapoints: forecastDatapoints\n  }\n}];"
+      },
+      "id": "calculate-forecasts",
+      "name": "Calculate Forecasts (JavaScript)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [910, 520]
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are a career analytics AI analyzing job search pipeline data.\n\nCurrent Metrics:\n- Total Applied: {{ $json.current_metrics.total_applied }}\n- Screening: {{ $json.current_metrics.total_screening }}\n- Interviews: {{ $json.current_metrics.total_interviews }}\n- Offers: {{ $json.current_metrics.total_offers }}\n\nConversion Rates:\n- Applied → Screening: {{ $json.current_metrics.screening_rate }}%\n- Screening → Interview: {{ $json.current_metrics.interview_rate }}%\n- Interview → Offer: {{ $json.current_metrics.offer_rate }}%\n\nVelocity:\n- Applications per day: {{ $json.velocity_metrics.apps_per_day }}\n- Avg days to offer: {{ $json.velocity_metrics.avg_days_to_offer }}\n\nForecast:\n- Projected offers from current pipeline: {{ $json.forecast.projected_offers_from_current_pipeline }}\n- Estimated days to next offer: {{ $json.forecast.estimated_days_to_next_offer }}\n- Projected offer date: {{ $json.forecast.projected_offer_date }}\n\nProvide:\n1. A 2-sentence pipeline health summary\n2. One specific recommendation to improve conversion rates\n3. One insight about timing/velocity\n\nKeep response under 100 words, actionable and direct.",
+        "options": {
+          "temperature": 0.7,
+          "maxTokens": 200
+        }
+      },
+      "id": "generate-insights",
+      "name": "Generate AI Insights (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [1130, 520],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "add-insights",
+              "name": "ai_insights",
+              "value": "={{ $json.response }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "add-insights-to-data",
+      "name": "Add Insights to Data",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1350, 520]
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "forecast_metrics",
+        "columns": {
+          "mappings": [
+            {
+              "column": "generated_at",
+              "value": "={{ $json.generated_at }}"
+            },
+            {
+              "column": "total_applied",
+              "value": "={{ $json.current_metrics.total_applied }}"
+            },
+            {
+              "column": "total_screening",
+              "value": "={{ $json.current_metrics.total_screening }}"
+            },
+            {
+              "column": "total_interviews",
+              "value": "={{ $json.current_metrics.total_interviews }}"
+            },
+            {
+              "column": "total_offers",
+              "value": "={{ $json.current_metrics.total_offers }}"
+            },
+            {
+              "column": "screening_rate",
+              "value": "={{ $json.current_metrics.screening_rate }}"
+            },
+            {
+              "column": "interview_rate",
+              "value": "={{ $json.current_metrics.interview_rate }}"
+            },
+            {
+              "column": "offer_rate",
+              "value": "={{ $json.current_metrics.offer_rate }}"
+            },
+            {
+              "column": "apps_per_day",
+              "value": "={{ $json.velocity_metrics.apps_per_day }}"
+            },
+            {
+              "column": "projected_offers",
+              "value": "={{ $json.forecast.projected_offers_from_current_pipeline }}"
+            },
+            {
+              "column": "projected_offer_date",
+              "value": "={{ $json.forecast.projected_offer_date }}"
+            },
+            {
+              "column": "confidence_level",
+              "value": "={{ $json.forecast.confidence_level }}"
+            },
+            {
+              "column": "ai_insights",
+              "value": "={{ $json.ai_insights }}"
+            },
+            {
+              "column": "forecast_datapoints",
+              "value": "={{ JSON.stringify($json.forecast_datapoints) }}"
+            }
+          ]
+        }
+      },
+      "id": "save-to-database",
+      "name": "Save Forecast to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1570, 520],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.DASHBOARD_WEBHOOK_URL }}/api/forecast/update",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "forecast_data",
+              "value": "={{ JSON.stringify($json) }}"
+            }
+          ]
+        }
+      },
+      "id": "notify-dashboard",
+      "name": "Notify Dashboard (Webhook)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1790, 520]
+    }
+  ],
+  "connections": {
+    "Daily Trigger (Midnight)": {
+      "main": [
+        [
+          {
+            "node": "Aggregate Applications by Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Calculate Application Velocity",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Funnel Conversion Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate Applications by Status": {
+      "main": [
+        [
+          {
+            "node": "Merge All Analytics Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Application Velocity": {
+      "main": [
+        [
+          {
+            "node": "Merge All Analytics Data",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Get Funnel Conversion Data": {
+      "main": [
+        [
+          {
+            "node": "Merge All Analytics Data",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Merge All Analytics Data": {
+      "main": [
+        [
+          {
+            "node": "Calculate Forecasts (JavaScript)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Forecasts (JavaScript)": {
+      "main": [
+        [
+          {
+            "node": "Generate AI Insights (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate AI Insights (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Add Insights to Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Add Insights to Data": {
+      "main": [
+        [
+          {
+            "node": "Save Forecast to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Forecast to Database": {
+      "main": [
+        [
+          {
+            "node": "Notify Dashboard (Webhook)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "czar-olla-n8n-forecasting-agent"
+  },
+  "tags": [
+    {
+      "name": "forecasting-agent",
+      "id": "forecasting"
+    },
+    {
+      "name": "analytics",
+      "id": "analytics"
+    }
+  ]
+}

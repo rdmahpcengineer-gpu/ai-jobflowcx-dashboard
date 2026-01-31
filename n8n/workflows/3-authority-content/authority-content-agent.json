@@ -1,0 +1,564 @@
+{
+  "name": "Authority Content Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "schedule-trigger",
+      "name": "Daily Schedule (9 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://hacker-news.firebaseio.com/v0/topstories.json",
+        "options": {}
+      },
+      "id": "fetch-hackernews",
+      "name": "Fetch HackerNews Top Stories",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "limit": 5
+      },
+      "id": "limit-5-stories",
+      "name": "Limit to Top 5",
+      "type": "n8n-nodes-base.limit",
+      "typeVersion": 1,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "url": "=https://hacker-news.firebaseio.com/v0/item/{{ $json.id }}.json",
+        "options": {}
+      },
+      "id": "fetch-story-details",
+      "name": "Fetch Story Details",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "url": "https://newsapi.org/v2/top-headlines",
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "category",
+              "value": "technology"
+            },
+            {
+              "name": "pageSize",
+              "value": "5"
+            },
+            {
+              "name": "apiKey",
+              "value": "={{ $env.NEWSAPI_KEY }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "fetch-techcrunch",
+      "name": "Fetch Tech News",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [470, 520]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "story-data",
+              "name": "stories",
+              "value": "={{ $json.articles.map(a => ({ title: a.title, url: a.url, description: a.description })) }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "format-tech-news",
+      "name": "Format Tech News",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [690, 520]
+    },
+    {
+      "parameters": {},
+      "id": "merge-all-sources",
+      "name": "Merge All Sources",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 2.1,
+      "position": [1130, 410]
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are a thought leadership content strategist for a software engineer building their personal brand.\n\nBased on these trending tech topics:\n{{ $json.stories.map((s, i) => `${i+1}. ${s.title} - ${s.url}`).join('\\n') }}\n\nCreate a LinkedIn post that:\n1. Summarizes ONE of the most interesting trends\n2. Provides a unique technical perspective or hot take\n3. Relates it to career growth in software engineering\n4. Ends with an engaging question to drive comments\n5. Uses professional but conversational tone\n6. Keep it to 150-250 words max\n7. Include 3-5 relevant hashtags\n\nFormat:\n- Hook (attention-grabbing first line)\n- Key insight (2-3 sentences)\n- Career connection (how this impacts developers)\n- Engagement question\n- Hashtags",
+        "options": {
+          "temperature": 0.8,
+          "maxTokens": 500
+        }
+      },
+      "id": "generate-linkedin-post",
+      "name": "Generate LinkedIn Post (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [1350, 410],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "social_posts",
+        "columns": {
+          "mappings": [
+            {
+              "column": "content",
+              "value": "={{ $json.response }}"
+            },
+            {
+              "column": "platform",
+              "value": "LinkedIn"
+            },
+            {
+              "column": "status",
+              "value": "Draft"
+            },
+            {
+              "column": "topic_tag",
+              "value": "Tech Trends"
+            },
+            {
+              "column": "created_at",
+              "value": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "save-to-supabase",
+      "name": "Save Draft to Supabase",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [1570, 410],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "=🎯 **New Authority Post Draft Ready**\n\n{{ $json.response }}\n\n---\n**Action Required:** Review and approve for publishing to LinkedIn.\n**Dashboard:** Check the Authority section to approve/edit.",
+        "channel": "={{ $env.SLACK_CHANNEL_ID }}",
+        "attachments": []
+      },
+      "id": "slack-notification",
+      "name": "Send to Slack for Approval",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1790, 410],
+      "credentials": {
+        "slackApi": {
+          "id": "slack-api",
+          "name": "Slack API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "={{ $env.N8N_WEBHOOK_URL }}/webhook/publish-linkedin",
+        "method": "POST",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "post_id",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "content",
+              "value": "={{ $json.content }}"
+            },
+            {
+              "name": "action",
+              "value": "publish"
+            }
+          ]
+        }
+      },
+      "id": "publish-webhook-trigger",
+      "name": "Webhook: Publish to LinkedIn",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 740],
+      "webhookId": "publish-linkedin-post"
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.content }}",
+        "visibility": "PUBLIC"
+      },
+      "id": "post-to-linkedin",
+      "name": "POST to LinkedIn API",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [470, 740],
+      "credentials": {
+        "linkedInApi": {
+          "id": "linkedin-api",
+          "name": "LinkedIn API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "table": "social_posts",
+        "filterType": "manual",
+        "matchingColumns": {
+          "mappings": [
+            {
+              "column": "id",
+              "value": "={{ $json.post_id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappings": [
+            {
+              "column": "status",
+              "value": "Published"
+            },
+            {
+              "column": "published_at",
+              "value": "={{ $now.toISO() }}"
+            },
+            {
+              "column": "linkedin_post_id",
+              "value": "={{ $json.postId }}"
+            }
+          ]
+        }
+      },
+      "id": "update-status-published",
+      "name": "Update Status to Published",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [690, 740],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 */6 * * *"
+            }
+          ]
+        }
+      },
+      "id": "engagement-schedule",
+      "name": "Track Engagement (Every 6 Hours)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 980]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "table": "social_posts",
+        "returnAll": false,
+        "limit": 50,
+        "filterType": "manual",
+        "filters": {
+          "conditions": [
+            {
+              "column": "status",
+              "operator": "eq",
+              "value": "Published"
+            },
+            {
+              "column": "platform",
+              "operator": "eq",
+              "value": "LinkedIn"
+            }
+          ]
+        }
+      },
+      "id": "get-published-posts",
+      "name": "Get Published Posts",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [470, 980],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api",
+          "name": "Supabase API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "postId": "={{ $json.linkedin_post_id }}"
+      },
+      "id": "fetch-linkedin-engagement",
+      "name": "Fetch LinkedIn Engagement",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [690, 980],
+      "credentials": {
+        "linkedInApi": {
+          "id": "linkedin-api",
+          "name": "LinkedIn API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "table": "social_posts",
+        "filterType": "manual",
+        "matchingColumns": {
+          "mappings": [
+            {
+              "column": "linkedin_post_id",
+              "value": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappings": [
+            {
+              "column": "likes_count",
+              "value": "={{ $json.numLikes }}"
+            },
+            {
+              "column": "comments_count",
+              "value": "={{ $json.numComments }}"
+            },
+            {
+              "column": "last_engagement_check",
+              "value": "={{ $now.toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "update-engagement-metrics",
+      "name": "Update Engagement Metrics",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [910, 980],
+      "credentials": {
+        "supabaseApi": {
+          "id": "supabase-api",
+          "name": "Supabase API"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Daily Schedule (9 AM)": {
+      "main": [
+        [
+          {
+            "node": "Fetch HackerNews Top Stories",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Fetch Tech News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch HackerNews Top Stories": {
+      "main": [
+        [
+          {
+            "node": "Limit to Top 5",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Limit to Top 5": {
+      "main": [
+        [
+          {
+            "node": "Fetch Story Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Story Details": {
+      "main": [
+        [
+          {
+            "node": "Merge All Sources",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Tech News": {
+      "main": [
+        [
+          {
+            "node": "Format Tech News",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format Tech News": {
+      "main": [
+        [
+          {
+            "node": "Merge All Sources",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge All Sources": {
+      "main": [
+        [
+          {
+            "node": "Generate LinkedIn Post (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate LinkedIn Post (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Save Draft to Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Draft to Supabase": {
+      "main": [
+        [
+          {
+            "node": "Send to Slack for Approval",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Webhook: Publish to LinkedIn": {
+      "main": [
+        [
+          {
+            "node": "POST to LinkedIn API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "POST to LinkedIn API": {
+      "main": [
+        [
+          {
+            "node": "Update Status to Published",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Track Engagement (Every 6 Hours)": {
+      "main": [
+        [
+          {
+            "node": "Get Published Posts",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Published Posts": {
+      "main": [
+        [
+          {
+            "node": "Fetch LinkedIn Engagement",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch LinkedIn Engagement": {
+      "main": [
+        [
+          {
+            "node": "Update Engagement Metrics",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "czar-olla-n8n-authority-agent"
+  },
+  "tags": [
+    {
+      "name": "authority-agent",
+      "id": "authority"
+    },
+    {
+      "name": "content-creation",
+      "id": "content"
+    }
+  ]
+}

@@ -1,0 +1,1034 @@
+{
+  "name": "Complete Job Application Automation System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "resume-upload",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-resume-upload",
+      "name": "Resume Upload Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 300],
+      "webhookId": "resume-upload"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract and parse resume\nconst fileData = $input.item.binary?.data;\n\nif (!fileData) {\n  throw new Error('No file data provided');\n}\n\nconst fileBuffer = Buffer.from(fileData.data, 'base64');\nconst mimeType = fileData.mimeType;\n\nlet resumeText = '';\nlet structuredData = {};\n\n// Parse based on file type\nif (mimeType === 'application/pdf') {\n  // Note: In production, use pdf-parse library\n  resumeText = fileBuffer.toString('utf-8');\n} else if (mimeType.includes('word')) {\n  // Note: In production, use mammoth library\n  resumeText = fileBuffer.toString('utf-8');\n} else if (mimeType === 'text/plain') {\n  resumeText = fileBuffer.toString('utf-8');\n}\n\n// Extract structured information\nconst skills = extractSkills(resumeText);\nconst experience = extractExperience(resumeText);\nconst education = extractEducation(resumeText);\n\nfunction extractSkills(text) {\n  const skillKeywords = [\n    'Python', 'JavaScript', 'React', 'Node.js', 'AWS', 'Docker',\n    'Kubernetes', 'SQL', 'MongoDB', 'Machine Learning', 'AI',\n    'REST API', 'GraphQL', 'TypeScript', 'Go', 'Java', 'C++',\n    'PostgreSQL', 'Redis', 'Microservices', 'CI/CD', 'Git'\n  ];\n  \n  return skillKeywords.filter(skill => \n    new RegExp(`\\\\b${skill}\\\\b`, 'i').test(text)\n  );\n}\n\nfunction extractExperience(text) {\n  const expMatch = text.match(/(\\d+)\\+?\\s*years?\\s*(?:of)?\\s*experience/i);\n  return expMatch ? parseInt(expMatch[1]) : 5;\n}\n\nfunction extractEducation(text) {\n  const degrees = ['PhD', 'Ph.D', 'Master', 'Bachelor', 'BS', 'BA', 'MS', 'MBA'];\n  return degrees.filter(degree => \n    new RegExp(`\\\\b${degree}\\\\b`, 'i').test(text)\n  );\n}\n\nreturn {\n  resumeText,\n  skills,\n  experience,\n  education,\n  uploadedAt: new Date().toISOString(),\n  id: `resume_${Date.now()}`\n};"
+      },
+      "id": "parse-resume",
+      "name": "Parse Resume",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "model": "text-embedding-3-small",
+        "options": {}
+      },
+      "id": "embeddings-resume",
+      "name": "Generate Resume Embedding",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1,
+      "position": [680, 300],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "resume_data",
+        "mode": "insert",
+        "options": {
+          "collectionConfig": {
+            "vectors": {
+              "size": 1536,
+              "distance": "Cosine"
+            }
+          }
+        }
+      },
+      "id": "store-resume-qdrant",
+      "name": "Store Resume in Qdrant",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [900, 300],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "company-research",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-company-research",
+      "name": "Company Research Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 600],
+      "webhookId": "company-research"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract company website\nconst company = $input.item.json.company;\nconst jobDescription = $input.item.json.jobDescription || '';\n\nfunction findCompanyWebsite(desc, companyName) {\n  const urlPattern = /(https?:\\/\\/[^\\s]+)/g;\n  const urls = desc.match(urlPattern) || [];\n  \n  const companyDomain = companyName.toLowerCase().replace(/\\s+/g, '');\n  const likelyWebsite = urls.find(url => \n    url.toLowerCase().includes(companyDomain)\n  );\n  \n  if (likelyWebsite) {\n    return likelyWebsite;\n  }\n  \n  return `https://www.${companyDomain}.com`;\n}\n\nconst website = findCompanyWebsite(jobDescription, company);\n\nreturn {\n  company,\n  website,\n  jobTitle: $input.item.json.jobTitle,\n  jobDescription\n};"
+      },
+      "id": "extract-company-url",
+      "name": "Extract Company Website",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 600]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.website }}",
+        "options": {
+          "timeout": 30000,
+          "redirect": {
+            "redirect": {
+              "followRedirects": true
+            }
+          }
+        }
+      },
+      "id": "scrape-company-website",
+      "name": "Scrape Company Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4,
+      "position": [680, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse company information using cheerio-like logic\nconst html = $input.item.json.data || $input.item.json.body || '';\nconst company = $input.item.json.company;\nconst website = $input.item.json.website;\n\n// Simple text extraction (in production, use cheerio for proper parsing)\nfunction extractText(html, keyword) {\n  const regex = new RegExp(`${keyword}[^<]*([^<]{0,500})`, 'i');\n  const match = html.match(regex);\n  return match ? match[1].trim() : '';\n}\n\nconst metaDescription = extractText(html, 'description');\nconst aboutText = extractText(html, 'about|mission');\nconst valuesText = extractText(html, 'values|culture');\n\n// Extract company size\nconst sizeMatch = html.match(/(\\d+\\+?)\\s*employees/i);\nconst companySize = sizeMatch ? sizeMatch[1] : 'unknown';\n\n// Extract tech stack\nconst techKeywords = ['React', 'Python', 'AWS', 'Kubernetes', 'Node.js', 'MongoDB', 'Docker'];\nconst techStack = techKeywords.filter(tech => \n  new RegExp(`\\\\b${tech}\\\\b`, 'i').test(html)\n);\n\nreturn {\n  company,\n  website,\n  research: {\n    metaDescription: metaDescription.substring(0, 500),\n    aboutText: aboutText.substring(0, 1000),\n    valuesText: valuesText.substring(0, 1000),\n    companySize,\n    techStack,\n    scrapedAt: new Date().toISOString()\n  }\n};"
+      },
+      "id": "parse-company-info",
+      "name": "Parse Company Info",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 600]
+    },
+    {
+      "parameters": {
+        "model": "gpt-4o-mini",
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "openai-company-analysis",
+      "name": "AI Company Analysis",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1,
+      "position": [1120, 600],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate AI analysis prompt\nconst company = $input.item.json.company;\nconst research = $input.item.json.research;\n\nconst prompt = `Analyze this company and provide structured insights:\n\nCompany: ${company}\nWebsite: ${$input.item.json.website}\n\nMeta Description: ${research.metaDescription}\nAbout: ${research.aboutText}\nValues: ${research.valuesText}\nSize: ${research.companySize} employees\nTech Stack: ${research.techStack.join(', ')}\n\nProvide a JSON response with:\n{\n  \"companyCulture\": \"<brief description>\",\n  \"workEnvironment\": \"<remote/hybrid/onsite>\",\n  \"growthStage\": \"<startup/growth/enterprise>\",\n  \"keyValues\": [\"value1\", \"value2\", \"value3\"],\n  \"techFocus\": \"<primary technology focus>\",\n  \"industryPosition\": \"<leader/emerging/challenger>\",\n  \"applicationTips\": [\"tip1\", \"tip2\", \"tip3\"],\n  \"keywordsToPrioritize\": [\"keyword1\", \"keyword2\"]\n}`;\n\nreturn { prompt, ...input.item.json };"
+      },
+      "id": "prepare-analysis-prompt",
+      "name": "Prepare Analysis Prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1340, 600]
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "company_research",
+        "mode": "insert",
+        "options": {}
+      },
+      "id": "store-company-qdrant",
+      "name": "Store Company in Qdrant",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [1560, 600],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ats-scoring",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-ats-scoring",
+      "name": "ATS Scoring Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 900],
+      "webhookId": "ats-scoring"
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "resume_data",
+        "mode": "retrieve",
+        "prompt": "latest resume",
+        "options": {
+          "limit": 1
+        }
+      },
+      "id": "retrieve-resume-memory",
+      "name": "Retrieve Resume from Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [460, 900],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "company_research",
+        "mode": "retrieve",
+        "prompt": "={{ $json.company }}",
+        "options": {
+          "limit": 1
+        }
+      },
+      "id": "retrieve-company-memory",
+      "name": "Retrieve Company from Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [680, 900],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Combine resume and company data for ATS analysis\nconst jobData = $input.first().json;\nconst resumeData = $input.all()[1]?.json || {};\nconst companyData = $input.all()[2]?.json || {};\n\nconst prompt = `You are an expert ATS analyzer and career coach.\n\nCANDIDATE'S RESUME:\n${resumeData.resumeText || ''}\nSkills: ${(resumeData.skills || []).join(', ')}\nExperience: ${resumeData.experience || 0} years\n\nJOB POSTING:\nTitle: ${jobData.jobTitle}\nCompany: ${jobData.company}\nDescription: ${jobData.jobDescription}\n\nCOMPANY RESEARCH:\n${JSON.stringify(companyData.research || {}, null, 2)}\n\nANALYSIS TASKS:\n1. Calculate ATS Score (0-100) based on keyword matching\n2. Identify matched and missing keywords\n3. Analyze cultural fit based on company values\n4. Assess technical stack alignment\n5. Provide application priority (HIGH/MEDIUM/LOW)\n6. Generate customized talking points\n\nReturn JSON:\n{\n  \"atsScore\": <number 0-100>,\n  \"keywordMatch\": {\n    \"matched\": [\"keyword1\"],\n    \"missing\": [\"keyword2\"],\n    \"matchPercentage\": <number>\n  },\n  \"culturalFit\": {\n    \"score\": <number 0-100>,\n    \"alignment\": [\"value1\"],\n    \"gaps\": [\"gap1\"]\n  },\n  \"technicalAlignment\": {\n    \"score\": <number 0-100>,\n    \"matchedTech\": [\"tech1\"],\n    \"missingTech\": [\"tech2\"]\n  },\n  \"applicationPriority\": \"HIGH|MEDIUM|LOW\",\n  \"shouldApply\": <boolean>,\n  \"customizedTalkingPoints\": [\n    \"point1\",\n    \"point2\"\n  ],\n  \"coverLetterHints\": [\n    \"hint1\"\n  ],\n  \"recommendations\": [\"rec1\"]\n}`;\n\nreturn {\n  prompt,\n  jobData,\n  resumeData,\n  companyData\n};"
+      },
+      "id": "prepare-ats-analysis",
+      "name": "Prepare ATS Analysis",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 900]
+    },
+    {
+      "parameters": {
+        "operation": "text",
+        "modelId": "gpt-4o",
+        "options": {
+          "temperature": 0.3
+        },
+        "text": "={{ $json.prompt }}"
+      },
+      "id": "run-ats-analysis",
+      "name": "Run ATS Analysis",
+      "type": "@n8n/n8n-nodes-langchain.openAi",
+      "typeVersion": 1,
+      "position": [1120, 900],
+      "credentials": {
+        "openAiApi": {
+          "id": "openai-credentials",
+          "name": "OpenAI API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "leftValue": "",
+            "caseSensitive": true,
+            "typeValidation": "strict"
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "condition-1",
+              "leftValue": "={{ $json.atsScore }}",
+              "rightValue": 60,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            },
+            {
+              "id": "condition-2",
+              "leftValue": "={{ $json.shouldApply }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ]
+        }
+      },
+      "id": "check-should-apply",
+      "name": "Should Apply Decision",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1340, 900]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "check-duplicate",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-duplicate-check",
+      "name": "Duplicate Check Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 1200],
+      "webhookId": "check-duplicate"
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "job_applications",
+        "mode": "retrieve",
+        "prompt": "={{ $json.company + ' ' + $json.jobTitle }}",
+        "options": {
+          "limit": 10,
+          "filter": {"must": [{"key": "company", "match": {"value": "={{ $json.company }}"}}]}
+        }
+      },
+      "id": "search-similar-applications",
+      "name": "Search Similar Applications",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [460, 1200],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Advanced duplicate detection\nconst results = $input.item.json.results || [];\nconst currentJob = $input.item.json.currentJob;\n\nfunction checkDuplicate(results, job) {\n  if (!results || results.length === 0) {\n    return { isDuplicate: false, canProceed: true };\n  }\n  \n  // Check 1: Exact URL match\n  const exactUrlMatch = results.find(r => \n    r.payload?.jobUrl === job.jobUrl\n  );\n  if (exactUrlMatch) {\n    return {\n      isDuplicate: true,\n      reason: 'exact_url_match',\n      existingApplication: exactUrlMatch.payload,\n      message: `Already applied to this exact job on ${exactUrlMatch.payload.appliedAt}`\n    };\n  }\n  \n  // Check 2: High similarity score\n  const highSimilarity = results.find(r => \n    r.score > 0.90 && r.payload?.company === job.company\n  );\n  if (highSimilarity) {\n    return {\n      isDuplicate: true,\n      reason: 'high_similarity',\n      existingApplication: highSimilarity.payload,\n      similarityScore: highSimilarity.score,\n      message: `Very similar application exists`\n    };\n  }\n  \n  // Check 3: Recent similar application (within 30 days)\n  const recentSimilar = results.find(r => {\n    const daysSince = (new Date() - new Date(r.payload?.appliedAt)) / (1000 * 60 * 60 * 24);\n    return daysSince < 30 && \n           r.payload?.company === job.company &&\n           r.score > 0.75;\n  });\n  \n  if (recentSimilar) {\n    return {\n      isDuplicate: false,\n      warning: true,\n      existingApplication: recentSimilar.payload,\n      message: `Similar recent application at ${job.company}. Proceed with caution.`\n    };\n  }\n  \n  return { isDuplicate: false, canProceed: true };\n}\n\nreturn checkDuplicate(results, currentJob);"
+      },
+      "id": "analyze-duplicates",
+      "name": "Analyze Duplicates",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 1200]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "store-application",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "webhook-store-application",
+      "name": "Store Application Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 1500],
+      "webhookId": "store-application"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Create complete application record\nconst crypto = require('crypto');\n\nfunction generateUUID() {\n  return crypto.randomUUID();\n}\n\nconst applicationId = generateUUID();\nconst input = $input.item.json;\n\nconst applicationRecord = {\n  id: applicationId,\n  jobTitle: input.jobTitle,\n  company: input.company,\n  companyWebsite: input.companyResearch?.website,\n  platform: input.platform,\n  jobUrl: input.jobUrl,\n  jobDescription: input.jobDescription,\n  \n  companyResearch: {\n    culture: input.companyResearch?.analysis?.companyCulture,\n    values: input.companyResearch?.analysis?.keyValues,\n    techFocus: input.companyResearch?.analysis?.techFocus,\n    website: input.companyResearch?.website\n  },\n  \n  atsScore: input.atsAnalysis?.atsScore,\n  culturalFitScore: input.atsAnalysis?.culturalFit?.score,\n  technicalAlignmentScore: input.atsAnalysis?.technicalAlignment?.score,\n  matchedKeywords: input.atsAnalysis?.keywordMatch?.matched || [],\n  \n  coverLetterPath: input.coverLetterS3Path,\n  resumePath: input.resumeS3Path,\n  \n  appliedAt: new Date().toISOString(),\n  status: 'applied'\n};\n\nreturn { applicationId, applicationRecord };"
+      },
+      "id": "create-application-record",
+      "name": "Create Application Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 1500]
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "job_applications",
+        "mode": "insert",
+        "options": {}
+      },
+      "id": "store-application-qdrant",
+      "name": "Store Application in Qdrant",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [680, 1500],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO job_applications (id, job_title, company, company_website, platform, job_url, job_description, company_research, ats_score, applied_at, status, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        "options": {}
+      },
+      "id": "store-application-postgres",
+      "name": "Store Application in PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [900, 1500],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-credentials",
+          "name": "PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "postProcessAction": "read",
+        "options": {}
+      },
+      "id": "email-trigger-imap",
+      "name": "Email Trigger (IMAP)",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2,
+      "position": [240, 1800],
+      "credentials": {
+        "imap": {
+          "id": "gmail-imap-credentials",
+          "name": "Gmail IMAP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// AI Email Classification\nconst email = $input.item.json;\n\nconst prompt = `Analyze this email and classify it:\n\nFROM: ${email.from}\nSUBJECT: ${email.subject}\nBODY: ${email.text}\n\nReturn JSON:\n{\n  \"isJobRelated\": boolean,\n  \"emailType\": \"recruiter_initial_contact|interview_invitation|application_status|rejection|offer|spam\",\n  \"company\": \"company name\",\n  \"position\": \"position title\",\n  \"urgency\": \"high|medium|low\",\n  \"actionRequired\": \"description\",\n  \"piiRequested\": [],\n  \"requiresApproval\": boolean\n}`;\n\nreturn { prompt, originalEmail: email };"
+      },
+      "id": "classify-email",
+      "name": "Classify Email",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 1800]
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "email_interactions",
+        "mode": "retrieve",
+        "prompt": "={{ $json.classification.company }}",
+        "options": {
+          "limit": 5
+        }
+      },
+      "id": "retrieve-email-context",
+      "name": "Retrieve Email Context from Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [680, 1800],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Generate contextual email response\nconst classification = $input.item.json.classification;\nconst emailHistory = $input.item.json.emailHistory || [];\nconst originalEmail = $input.item.json.originalEmail;\n\nconst prompt = `Generate a professional email response:\n\nORIGINAL EMAIL:\nFrom: ${originalEmail.from}\nSubject: ${originalEmail.subject}\nBody: ${originalEmail.text}\n\nCLASSIFICATION: ${classification.emailType}\nCOMPANY: ${classification.company}\n\nPREVIOUS INTERACTIONS:\n${emailHistory.map(e => `- ${e.emailType}: ${e.subject}`).join('\\n')}\n\nGUIDELINES:\n1. Professional and warm tone\n2. Express enthusiasm\n3. Provide clear next steps\n4. Keep under 200 words\n\nGenerate response now.`;\n\nreturn { prompt, classification, originalEmail };"
+      },
+      "id": "generate-email-response",
+      "name": "Generate Email Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [900, 1800]
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "email_interactions",
+        "mode": "insert",
+        "options": {}
+      },
+      "id": "store-email-interaction",
+      "name": "Store Email in Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [1120, 1800],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi/get-profile",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "vapi-webhook-profile",
+      "name": "Vapi: Get Profile",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 2100],
+      "webhookId": "vapi-get-profile"
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "resume_data",
+        "mode": "retrieve",
+        "prompt": "candidate profile",
+        "options": {
+          "limit": 1
+        }
+      },
+      "id": "vapi-retrieve-profile",
+      "name": "Vapi: Retrieve Profile from Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [460, 2100],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format profile for Vapi\nconst profileData = $input.item.json;\n\nconst response = {\n  result: {\n    name: profileData.full_name || process.env.FULL_NAME,\n    location: profileData.location,\n    skills: profileData.skills || [],\n    yearsOfExperience: profileData.experience,\n    education: profileData.education || [],\n    workPreference: profileData.work_type_preference,\n    availableStartDate: profileData.available_start_date,\n    elevatorPitch: `Experienced professional with ${profileData.experience} years in ${(profileData.skills || []).slice(0, 3).join(', ')}`\n  }\n};\n\nreturn response;"
+      },
+      "id": "vapi-format-profile",
+      "name": "Vapi: Format Profile Response",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 2100]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "vapi-respond-profile",
+      "name": "Vapi: Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 2100]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi/get-applications",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "vapi-webhook-applications",
+      "name": "Vapi: Get Applications",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 2300],
+      "webhookId": "vapi-get-applications"
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "job_applications",
+        "mode": "retrieve",
+        "prompt": "={{ $json.body.company + ' ' + ($json.body.position || '') }}",
+        "options": {
+          "limit": 5
+        }
+      },
+      "id": "vapi-search-applications",
+      "name": "Vapi: Search Applications Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [460, 2300],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Format applications for Vapi\nconst applications = $input.item.json.applications || [];\n\nconst response = {\n  result: {\n    found: applications.length > 0,\n    applications: applications.map(app => ({\n      company: app.company,\n      position: app.jobTitle,\n      platform: app.platform,\n      appliedDate: app.appliedAt,\n      status: app.status,\n      atsScore: app.atsScore\n    })),\n    summary: applications.length > 0 \n      ? `Found ${applications.length} application(s). Most recent: ${applications[0].company} - ${applications[0].jobTitle}`\n      : 'No applications found for this company'\n  }\n};\n\nreturn response;"
+      },
+      "id": "vapi-format-applications",
+      "name": "Vapi: Format Applications",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 2300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {}
+      },
+      "id": "vapi-respond-applications",
+      "name": "Vapi: Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1,
+      "position": [900, 2300]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "vapi/call-ended",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "vapi-webhook-call-ended",
+      "name": "Vapi: Call Ended Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [240, 2500],
+      "webhookId": "vapi-call-ended"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Process call ended event\nconst call = $input.item.json.call;\n\nconst callRecord = {\n  id: call.id,\n  callId: call.id,\n  fromNumber: call.fromNumber,\n  toNumber: call.toNumber,\n  duration: call.duration,\n  transcript: call.transcript || '',\n  summary: call.summary || '',\n  recordingUrl: call.recordingUrl,\n  endedAt: new Date().toISOString(),\n  metadata: {\n    cost: call.cost,\n    model: call.model\n  }\n};\n\nreturn callRecord;"
+      },
+      "id": "process-call-record",
+      "name": "Process Call Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 2500]
+    },
+    {
+      "parameters": {
+        "qdrantCollection": "voice_calls",
+        "mode": "insert",
+        "options": {}
+      },
+      "id": "store-call-memory",
+      "name": "Store Call in Memory",
+      "type": "@n8n/n8n-nodes-langchain.vectorStoreQdrant",
+      "typeVersion": 1,
+      "position": [680, 2500],
+      "credentials": {
+        "qdrantApi": {
+          "id": "qdrant-credentials",
+          "name": "Qdrant API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO voice_calls (id, call_id, from_number, to_number, duration, transcript, summary, recording_url, created_at, metadata) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+        "options": {}
+      },
+      "id": "store-call-postgres",
+      "name": "Store Call in PostgreSQL",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2,
+      "position": [900, 2500],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-credentials",
+          "name": "PostgreSQL"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "content": "## Shared Memory Layer\\n\\nAll workflows use Qdrant Vector Database for shared memory:\\n\\n**Collections:**\\n- `resume_data`: Stores resume information\\n- `company_research`: Company insights and culture\\n- `job_applications`: All applications with embeddings\\n- `email_interactions`: Email history with context\\n- `voice_calls`: Voice call transcripts and summaries\\n\\n**Benefits:**\\n- Consistent context across all channels\\n- Semantic search for relevant information\\n- Duplicate prevention\\n- Historical context retrieval\\n- Cross-workflow data sharing",
+        "height": 340,
+        "width": 400,
+        "color": 4
+      },
+      "id": "sticky-memory-note",
+      "name": "Memory Layer Info",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [1200, 200]
+    }
+  ],
+  "connections": {
+    "Resume Upload Webhook": {
+      "main": [
+        [
+          {
+            "node": "Parse Resume",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Resume": {
+      "main": [
+        [
+          {
+            "node": "Generate Resume Embedding",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Resume Embedding": {
+      "main": [
+        [
+          {
+            "node": "Store Resume in Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Company Research Webhook": {
+      "main": [
+        [
+          {
+            "node": "Extract Company Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Company Website": {
+      "main": [
+        [
+          {
+            "node": "Scrape Company Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Company Website": {
+      "main": [
+        [
+          {
+            "node": "Parse Company Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Company Info": {
+      "main": [
+        [
+          {
+            "node": "AI Company Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Company Analysis": {
+      "main": [
+        [
+          {
+            "node": "Prepare Analysis Prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare Analysis Prompt": {
+      "main": [
+        [
+          {
+            "node": "Store Company in Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ATS Scoring Webhook": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Resume from Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Resume from Memory": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Company from Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Company from Memory": {
+      "main": [
+        [
+          {
+            "node": "Prepare ATS Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare ATS Analysis": {
+      "main": [
+        [
+          {
+            "node": "Run ATS Analysis",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Run ATS Analysis": {
+      "main": [
+        [
+          {
+            "node": "Should Apply Decision",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Duplicate Check Webhook": {
+      "main": [
+        [
+          {
+            "node": "Search Similar Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Similar Applications": {
+      "main": [
+        [
+          {
+            "node": "Analyze Duplicates",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Application Webhook": {
+      "main": [
+        [
+          {
+            "node": "Create Application Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create Application Record": {
+      "main": [
+        [
+          {
+            "node": "Store Application in Qdrant",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Application in Qdrant": {
+      "main": [
+        [
+          {
+            "node": "Store Application in PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email Trigger (IMAP)": {
+      "main": [
+        [
+          {
+            "node": "Classify Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Email": {
+      "main": [
+        [
+          {
+            "node": "Retrieve Email Context from Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Retrieve Email Context from Memory": {
+      "main": [
+        [
+          {
+            "node": "Generate Email Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Email Response": {
+      "main": [
+        [
+          {
+            "node": "Store Email in Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Get Profile": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Retrieve Profile from Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Retrieve Profile from Memory": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Format Profile Response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Format Profile Response": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Get Applications": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Search Applications Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Search Applications Memory": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Format Applications",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Format Applications": {
+      "main": [
+        [
+          {
+            "node": "Vapi: Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Vapi: Call Ended Event": {
+      "main": [
+        [
+          {
+            "node": "Process Call Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Process Call Record": {
+      "main": [
+        [
+          {
+            "node": "Store Call in Memory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Store Call in Memory": {
+      "main": [
+        [
+          {
+            "node": "Store Call in PostgreSQL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "triggerCount": 0,
+  "updatedAt": "2025-01-15T00:00:00.000Z",
+  "versionId": "1"
+}

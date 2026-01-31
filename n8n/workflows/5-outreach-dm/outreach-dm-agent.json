@@ -1,0 +1,533 @@
+{
+  "name": "Outreach DM Strategy Agent",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "start-outreach-campaign",
+        "options": {}
+      },
+      "id": "manual-webhook-trigger",
+      "name": "Manual Trigger: Start Campaign",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "start-outreach-campaign"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 1,3,5"
+            }
+          ]
+        }
+      },
+      "id": "scheduled-trigger",
+      "name": "Schedule (Mon/Wed/Fri 10 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 520]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT DISTINCT company_name, job_title\nFROM applications\nWHERE status IN ('Applied', 'Screening')\n  AND applied_at >= NOW() - INTERVAL '14 days'\n  AND company_name NOT IN (\n    SELECT DISTINCT target_company \n    FROM outreach_campaigns \n    WHERE sent_at >= NOW() - INTERVAL '30 days'\n  )\nLIMIT 10"
+      },
+      "id": "find-target-companies",
+      "name": "Find Target Companies",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 410],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://api.apollo.io/v1/people/search",
+        "method": "POST",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "q_organization_name",
+              "value": "={{ $json.company_name }}"
+            },
+            {
+              "name": "person_titles",
+              "value": "[\"VP Engineering\", \"Engineering Manager\", \"Director of Engineering\", \"Head of Engineering\", \"CTO\"]"
+            },
+            {
+              "name": "page",
+              "value": "1"
+            },
+            {
+              "name": "per_page",
+              "value": "5"
+            }
+          ]
+        }
+      },
+      "id": "search-hiring-managers",
+      "name": "Search Hiring Managers (Apollo.io)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 410],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "apollo-api-key",
+          "name": "Apollo.io API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "people",
+        "options": {}
+      },
+      "id": "split-people-array",
+      "name": "Split into Individual Targets",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1,
+      "position": [910, 410]
+    },
+    {
+      "parameters": {
+        "url": "=https://www.linkedin.com/in/{{ $json.linkedin_url }}",
+        "options": {
+          "headers": {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36"
+          }
+        }
+      },
+      "id": "scrape-linkedin-profile",
+      "name": "Scrape LinkedIn Profile",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1130, 410]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract profile context from LinkedIn HTML\nconst html = $input.first().json.body || '';\n\n// Extract recent activity headline (simplified)\nconst activityMatch = html.match(/<div class=\"feed-shared-update-v2__description\"[^>]*>([^<]+)<\\/div>/i);\nconst recentActivity = activityMatch ? activityMatch[1].trim() : null;\n\n// Extract headline\nconst headlineMatch = html.match(/<h2 class=\"top-card-layout__headline\"[^>]*>([^<]+)<\\/h2>/i);\nconst headline = headlineMatch ? headlineMatch[1].trim() : $json.title;\n\n// Extract about section\nconst aboutMatch = html.match(/<div class=\"core-section-container__content\"[^>]*>([\\s\\S]{0,500})<\\/div>/i);\nconst about = aboutMatch ? aboutMatch[1].replace(/<[^>]+>/g, '').trim() : '';\n\nreturn [{\n  json: {\n    name: $json.name,\n    title: $json.title,\n    company: $json.organization_name,\n    linkedin_url: $json.linkedin_url,\n    email: $json.email,\n    headline: headline,\n    recent_activity: recentActivity,\n    about_snippet: about.substring(0, 200)\n  }\n}];"
+      },
+      "id": "extract-profile-context",
+      "name": "Extract Profile Context",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1350, 410]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=SELECT resume_summary, key_skills, recent_projects\nFROM user_profile\nWHERE user_id = '{{ $env.USER_ID }}'\nLIMIT 1"
+      },
+      "id": "get-user-profile",
+      "name": "Get User Profile Data",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1570, 410],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are a professional networker helping a software engineer reach out to hiring managers.\n\n**Target Profile:**\n- Name: {{ $json.name }}\n- Title: {{ $json.title }}\n- Company: {{ $json.company }}\n- Headline: {{ $json.headline }}\n- Recent Activity: {{ $json.recent_activity || 'None detected' }}\n- About: {{ $json.about_snippet }}\n\n**Your Profile:**\n- Summary: {{ $('Get User Profile Data').item.json.resume_summary }}\n- Key Skills: {{ $('Get User Profile Data').item.json.key_skills }}\n- Recent Projects: {{ $('Get User Profile Data').item.json.recent_projects }}\n\n**Craft a hyper-personalized LinkedIn connection request message (max 300 characters including spaces) that:**\n\n1. **Hook (Sentence 1):** Reference something specific from their profile, recent activity, or company news.\n   - If they posted recently, mention it\n   - If no activity, reference their role/company mission\n   - Make it genuine, not generic\n\n2. **Value Prop (Sentence 2):** Connect your relevant skills/experience to their needs or team.\n   - Be specific about what you bring\n   - Relate to their company/role\n   - Avoid desperate language\n\n3. **Soft CTA (Sentence 3):** Low-pressure ask.\n   - \"Would love to connect\"\n   - \"Open to a quick chat?\"\n   - \"Happy to share more about [specific thing]\"\n\n**CRITICAL RULES:**\n- NO generic phrases like \"I came across your profile\"\n- NO asking for jobs directly\n- NO mentioning you're job searching\n- Make it feel like genuine networking, not cold outreach\n- Keep under 300 characters\n- Professional but conversational tone\n- Use their first name only\n\n**Output ONLY the message, no subject line or preamble.**",
+        "options": {
+          "temperature": 0.9,
+          "maxTokens": 150
+        }
+      },
+      "id": "generate-personalized-dm",
+      "name": "Generate Personalized DM (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [1790, 410],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "action": "sendConnectionRequest",
+        "profileUrl": "={{ $json.linkedin_url }}",
+        "message": "={{ $json.response }}"
+      },
+      "id": "send-linkedin-connection",
+      "name": "Send LinkedIn Connection Request",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [2010, 410],
+      "credentials": {
+        "linkedInApi": {
+          "id": "linkedin-api",
+          "name": "LinkedIn API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "insert",
+        "table": "outreach_campaigns",
+        "columns": {
+          "mappings": [
+            {
+              "column": "target_name",
+              "value": "={{ $json.name }}"
+            },
+            {
+              "column": "target_title",
+              "value": "={{ $json.title }}"
+            },
+            {
+              "column": "target_company",
+              "value": "={{ $json.company }}"
+            },
+            {
+              "column": "target_linkedin_url",
+              "value": "={{ $json.linkedin_url }}"
+            },
+            {
+              "column": "target_email",
+              "value": "={{ $json.email }}"
+            },
+            {
+              "column": "message_sent",
+              "value": "={{ $('Generate Personalized DM (Gemini)').item.json.response }}"
+            },
+            {
+              "column": "channel",
+              "value": "LinkedIn"
+            },
+            {
+              "column": "status",
+              "value": "Sent"
+            },
+            {
+              "column": "sent_at",
+              "value": "={{ $now.toISO() }}"
+            },
+            {
+              "column": "follow_up_scheduled",
+              "value": "={{ $now.plus({ days: 3 }).toISO() }}"
+            }
+          ]
+        }
+      },
+      "id": "log-outreach",
+      "name": "Log Outreach to Database",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [2230, 410],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "follow-up-trigger",
+      "name": "Daily Follow-up Check (9 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1,
+      "position": [250, 740]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT *\nFROM outreach_campaigns\nWHERE status = 'Sent'\n  AND follow_up_scheduled <= NOW()\n  AND follow_up_sent_at IS NULL\nLIMIT 20"
+      },
+      "id": "get-follow-ups-due",
+      "name": "Get Follow-ups Due",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [470, 740],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "gemini-2.0-flash-exp",
+        "prompt": "=You are crafting a friendly follow-up message to a LinkedIn connection request sent 3 days ago.\n\n**Original Message:**\n{{ $json.message_sent }}\n\n**Target:** {{ $json.target_name }} ({{ $json.target_title }} at {{ $json.target_company }})\n\n**Write a brief follow-up message (max 200 characters) that:**\n1. Acknowledges they might be busy\n2. Adds ONE new piece of value (insight, article, or specific idea)\n3. Keeps it light and low-pressure\n\n**CRITICAL:**\n- Don't repeat the original message\n- Don't sound desperate\n- Don't ask \"did you see my message?\"\n- Be helpful, not pushy\n- Keep under 200 characters\n\n**Output ONLY the follow-up message.**",
+        "options": {
+          "temperature": 0.85,
+          "maxTokens": 100
+        }
+      },
+      "id": "generate-follow-up",
+      "name": "Generate Follow-up Message (Gemini)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [690, 740],
+      "credentials": {
+        "googleGeminiApi": {
+          "id": "google-gemini-api",
+          "name": "Google Gemini API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "action": "sendMessage",
+        "profileUrl": "={{ $json.target_linkedin_url }}",
+        "message": "={{ $json.response }}"
+      },
+      "id": "send-follow-up-dm",
+      "name": "Send Follow-up DM",
+      "type": "n8n-nodes-base.linkedIn",
+      "typeVersion": 1,
+      "position": [910, 740],
+      "credentials": {
+        "linkedInApi": {
+          "id": "linkedin-api",
+          "name": "LinkedIn API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "table": "outreach_campaigns",
+        "filterType": "manual",
+        "matchingColumns": {
+          "mappings": [
+            {
+              "column": "id",
+              "value": "={{ $json.id }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappings": [
+            {
+              "column": "follow_up_sent_at",
+              "value": "={{ $now.toISO() }}"
+            },
+            {
+              "column": "follow_up_message",
+              "value": "={{ $('Generate Follow-up Message (Gemini)').item.json.response }}"
+            },
+            {
+              "column": "status",
+              "value": "Follow-up Sent"
+            }
+          ]
+        }
+      },
+      "id": "update-follow-up-status",
+      "name": "Update Follow-up Status",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [1130, 740],
+      "credentials": {
+        "postgres": {
+          "id": "postgres-db",
+          "name": "PostgreSQL DB"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Manual Trigger: Start Campaign": {
+      "main": [
+        [
+          {
+            "node": "Find Target Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule (Mon/Wed/Fri 10 AM)": {
+      "main": [
+        [
+          {
+            "node": "Find Target Companies",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Target Companies": {
+      "main": [
+        [
+          {
+            "node": "Search Hiring Managers (Apollo.io)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Search Hiring Managers (Apollo.io)": {
+      "main": [
+        [
+          {
+            "node": "Split into Individual Targets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split into Individual Targets": {
+      "main": [
+        [
+          {
+            "node": "Scrape LinkedIn Profile",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape LinkedIn Profile": {
+      "main": [
+        [
+          {
+            "node": "Extract Profile Context",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Profile Context": {
+      "main": [
+        [
+          {
+            "node": "Get User Profile Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get User Profile Data": {
+      "main": [
+        [
+          {
+            "node": "Generate Personalized DM (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Personalized DM (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Send LinkedIn Connection Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send LinkedIn Connection Request": {
+      "main": [
+        [
+          {
+            "node": "Log Outreach to Database",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Daily Follow-up Check (9 AM)": {
+      "main": [
+        [
+          {
+            "node": "Get Follow-ups Due",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Follow-ups Due": {
+      "main": [
+        [
+          {
+            "node": "Generate Follow-up Message (Gemini)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Generate Follow-up Message (Gemini)": {
+      "main": [
+        [
+          {
+            "node": "Send Follow-up DM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Follow-up DM": {
+      "main": [
+        [
+          {
+            "node": "Update Follow-up Status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "1.0.0",
+  "meta": {
+    "instanceId": "czar-olla-n8n-outreach-agent"
+  },
+  "tags": [
+    {
+      "name": "outreach-agent",
+      "id": "outreach"
+    },
+    {
+      "name": "dm-strategy",
+      "id": "dm"
+    }
+  ]
+}

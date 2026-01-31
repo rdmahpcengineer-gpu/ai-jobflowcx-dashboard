@@ -1,0 +1,8 @@
+{
+  "name": "Ai JobFlowCx Dashboard",
+  "description": "A high-performance dashboard for monitoring an automated, agentic job application workflow, featuring recruiter tracking, forecasting, and authority-building metrics.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

@@ -1,0 +1,613 @@
+{
+    "name": "Job Search Automation Workflow (AgenticFlow)",
+    "nodes": [
+        {
+            "parameters": {
+                "httpMethod": "POST",
+                "path": "job-search",
+                "options": {}
+            },
+            "id": "webhook_trigger",
+            "name": "Webhook",
+            "type": "n8n-nodes-base.webhook",
+            "typeVersion": 1,
+            "position": [
+                100,
+                300
+            ]
+        },
+        {
+            "parameters": {
+                "actorId": "indeed-scraper",
+                "input": {
+                    "searchQuery": "={{ $json.jobSearchKeyword }}",
+                    "location": "",
+                    "maxItems": 50
+                }
+            },
+            "id": "apify_indeed_scraper",
+            "name": "Apify: Run Indeed Scraper",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                300,
+                100
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "getDatasetItems",
+                "datasetId": "={{ $json.defaultDatasetId }}"
+            },
+            "id": "apify_indeed_results",
+            "name": "Apify: Get Indeed Results",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                500,
+                100
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "actorId": "linkedin-scraper",
+                "input": {
+                    "searchQuery": "={{ $json.jobSearchKeyword }}",
+                    "location": "",
+                    "maxItems": 50
+                }
+            },
+            "id": "apify_linkedin_scraper",
+            "name": "Apify: Run LinkedIn Scraper",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                300,
+                250
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "getDatasetItems",
+                "datasetId": "={{ $json.defaultDatasetId }}"
+            },
+            "id": "apify_linkedin_results",
+            "name": "Apify: Get LinkedIn Results",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                500,
+                250
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "actorId": "upwork-scraper",
+                "input": {
+                    "searchQuery": "={{ $json.jobSearchKeyword }}",
+                    "maxItems": 50
+                }
+            },
+            "id": "apify_upwork_scraper",
+            "name": "Apify: Run Upwork Scraper",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                300,
+                400
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "getDatasetItems",
+                "datasetId": "={{ $json.defaultDatasetId }}"
+            },
+            "id": "apify_upwork_results",
+            "name": "Apify: Get Upwork Results",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                500,
+                400
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "actorId": "glassdoor-scraper",
+                "input": {
+                    "searchQuery": "={{ $json.jobSearchKeyword }}",
+                    "location": "",
+                    "maxItems": 50
+                }
+            },
+            "id": "apify_glassdoor_scraper",
+            "name": "Apify: Run Glassdoor Scraper",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                300,
+                550
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "getDatasetItems",
+                "datasetId": "={{ $json.defaultDatasetId }}"
+            },
+            "id": "apify_glassdoor_results",
+            "name": "Apify: Get Glassdoor Results",
+            "type": "n8n-nodes-base.apify",
+            "typeVersion": 1,
+            "position": [
+                500,
+                550
+            ],
+            "credentials": {
+                "apifyApi": {
+                    "id": "1",
+                    "name": "Apify Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "method": "GET",
+                "url": "https://api.adzuna.com/v1/api/jobs/us/search/1?app_id=YOUR_APP_ID&app_key=YOUR_APP_KEY&results_per_page=50&what={{ $json.jobSearchKeyword }}",
+                "options": {}
+            },
+            "id": "adzuna_api",
+            "name": "Get Jobs from Adzuna",
+            "type": "n8n-nodes-base.httpRequest",
+            "typeVersion": 3,
+            "position": [
+                300,
+                700
+            ]
+        },
+        {
+            "parameters": {
+                "mode": "combine",
+                "combinationMode": "multiplex",
+                "options": {}
+            },
+            "id": "merge_results",
+            "name": "Merge Job Results",
+            "type": "n8n-nodes-base.merge",
+            "typeVersion": 2,
+            "position": [
+                700,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "jsCode": "// Normalize and deduplicate job listings\nconst allJobs = [];\nconst seenJobs = new Set();\n\nfor (const item of $input.all()) {\n  const job = item.json;\n  const jobKey = `${job.title}-${job.company}`.toLowerCase();\n  \n  if (!seenJobs.has(jobKey)) {\n    seenJobs.add(jobKey);\n    allJobs.push({\n      job_title: job.title || job.job_title,\n      company: job.company || job.company_name,\n      job_description: job.description || job.job_description,\n      job_url: job.url || job.job_url,\n      location: job.location,\n      salary: job.salary,\n      posted_date: job.posted_date\n    });\n  }\n}\n\nreturn allJobs;"
+            },
+            "id": "deduplicate_jobs",
+            "name": "Deduplicate Jobs",
+            "type": "n8n-nodes-base.code",
+            "typeVersion": 1,
+            "position": [
+                900,
+                400
+            ]
+        },
+        {
+            "parameters": {
+                "modelName": "models/gemini-2.0-flash-exp",
+                "prompt": "Analyze this job description and score how well the attached resume matches (0-100):\n\nJob: {{ $json.job_title }} at {{ $json.company }}\nDescription: {{ $json.job_description }}\n\nProvide a match score and brief explanation."
+            },
+            "id": "score_resume",
+            "name": "Gemini: Score Resume",
+            "type": "n8n-nodes-base.googleGemini",
+            "typeVersion": 1,
+            "position": [
+                1100,
+                400
+            ],
+            "credentials": {
+                "googleGeminiApi": {
+                    "id": "googleGeminiCreds",
+                    "name": "Google Gemini Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "modelName": "models/gemini-2.0-flash-exp",
+                "prompt": "Based on this job description, rewrite the attached resume to better match the requirements:\n\nJob: {{ $json.job_title }} at {{ $json.company }}\nDescription: {{ $json.job_description }}\n\nTailor the resume to highlight relevant skills and experience."
+            },
+            "id": "tailor_resume",
+            "name": "Gemini: Tailor Resume",
+            "type": "n8n-nodes-base.googleGemini",
+            "typeVersion": 1,
+            "position": [
+                1300,
+                400
+            ],
+            "credentials": {
+                "googleGeminiApi": {
+                    "id": "googleGeminiCreds",
+                    "name": "Google Gemini Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "modelName": "models/gemini-2.0-flash-exp",
+                "prompt": "Write a compelling cover letter for this position:\n\nJob: {{ $json.job_title }} at {{ $json.company }}\nDescription: {{ $json.job_description }}\n\nUse the information from the tailored resume to create a personalized cover letter."
+            },
+            "id": "generate_cover_letter",
+            "name": "Gemini: Cover Letter",
+            "type": "n8n-nodes-base.googleGemini",
+            "typeVersion": 1,
+            "position": [
+                1500,
+                400
+            ],
+            "credentials": {
+                "googleGeminiApi": {
+                    "id": "googleGeminiCreds",
+                    "name": "Google Gemini Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "append",
+                "documentId": "YOUR_GOOGLE_SHEET_ID",
+                "sheetName": "Sheet1",
+                "columns": {
+                    "mappingMode": "defineBelow",
+                    "value": {
+                        "job_title": "={{ $json.job_title }}",
+                        "job_description": "={{ $json.job_description }}",
+                        "job_url": "={{ $json.job_url }}",
+                        "company": "={{ $json.company }}",
+                        "email": "={{ $json.email }}",
+                        "status": "Applied",
+                        "tailored_resume": "={{ $json.tailored_resume }}",
+                        "cover_letter": "={{ $json.cover_letter }}"
+                    }
+                },
+                "options": {}
+            },
+            "id": "update_sheets",
+            "name": "Google Sheets",
+            "type": "n8n-nodes-base.googleSheets",
+            "typeVersion": 2,
+            "position": [
+                1700,
+                400
+            ],
+            "credentials": {
+                "googleSheetsOAuth2Api": {
+                    "id": "3",
+                    "name": "Google Sheets Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "operation": "create",
+                "tableId": "applications",
+                "columnsUi": {
+                    "columnValues": [
+                        {
+                            "fieldId": "job_title",
+                            "fieldValue": "={{ $json.job_title }}"
+                        },
+                        {
+                            "fieldId": "company",
+                            "fieldValue": "={{ $json.company }}"
+                        },
+                        {
+                            "fieldId": "status",
+                            "fieldValue": "applied"
+                        },
+                        {
+                            "fieldId": "job_url",
+                            "fieldValue": "={{ $json.job_url }}"
+                        },
+                        {
+                            "fieldId": "match_score",
+                            "fieldValue": "={{ $json.score }}"
+                        }
+                    ]
+                }
+            },
+            "id": "update_supabase",
+            "name": "Supabase: Save Application",
+            "type": "n8n-nodes-base.supabase",
+            "typeVersion": 1,
+            "position": [
+                1800,
+                400
+            ],
+            "credentials": {
+                "supabaseApi": {
+                    "id": "supabaseCreds",
+                    "name": "Supabase Account"
+                }
+            }
+        },
+        {
+            "parameters": {
+                "sendTo": "={{ $json.email }}",
+                "subject": "Your Tailored Job Application Materials - {{ $json.job_title }} at {{ $json.company }}",
+                "message": "Hello,\n\nHere are your tailored application materials for the {{ $json.job_title }} position at {{ $json.company }}.\n\nPlease find attached:\n- Your tailored resume\n- Your personalized cover letter\n\nJob URL: {{ $json.job_url }}\n\nGood luck with your application!",
+                "options": {
+                    "attachments": "={{ $json.tailored_resume }},{{ $json.cover_letter }}"
+                }
+            },
+            "id": "send_email",
+            "name": "Gmail",
+            "type": "n8n-nodes-base.gmail",
+            "typeVersion": 2,
+            "position": [
+                2000,
+                400
+            ],
+            "credentials": {
+                "gmailOAuth2": {
+                    "id": "4",
+                    "name": "Gmail Account"
+                }
+            }
+        }
+    ],
+    "connections": {
+        "webhook_trigger": {
+            "main": [
+                [
+                    {
+                        "node": "apify_indeed_scraper",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "apify_linkedin_scraper",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "apify_upwork_scraper",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "apify_glassdoor_scraper",
+                        "type": "main",
+                        "index": 0
+                    },
+                    {
+                        "node": "adzuna_api",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_indeed_scraper": {
+            "main": [
+                [
+                    {
+                        "node": "apify_indeed_results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_linkedin_scraper": {
+            "main": [
+                [
+                    {
+                        "node": "apify_linkedin_results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_upwork_scraper": {
+            "main": [
+                [
+                    {
+                        "node": "apify_upwork_results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_glassdoor_scraper": {
+            "main": [
+                [
+                    {
+                        "node": "apify_glassdoor_results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_indeed_results": {
+            "main": [
+                [
+                    {
+                        "node": "merge_results",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "apify_linkedin_results": {
+            "main": [
+                [
+                    {
+                        "node": "merge_results",
+                        "type": "main",
+                        "index": 1
+                    }
+                ]
+            ]
+        },
+        "apify_upwork_results": {
+            "main": [
+                [
+                    {
+                        "node": "merge_results",
+                        "type": "main",
+                        "index": 2
+                    }
+                ]
+            ]
+        },
+        "apify_glassdoor_results": {
+            "main": [
+                [
+                    {
+                        "node": "merge_results",
+                        "type": "main",
+                        "index": 3
+                    }
+                ]
+            ]
+        },
+        "adzuna_api": {
+            "main": [
+                [
+                    {
+                        "node": "merge_results",
+                        "type": "main",
+                        "index": 4
+                    }
+                ]
+            ]
+        },
+        "merge_results": {
+            "main": [
+                [
+                    {
+                        "node": "deduplicate_jobs",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "deduplicate_jobs": {
+            "main": [
+                [
+                    {
+                        "node": "score_resume",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "score_resume": {
+            "main": [
+                [
+                    {
+                        "node": "tailor_resume",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "tailor_resume": {
+            "main": [
+                [
+                    {
+                        "node": "generate_cover_letter",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "generate_cover_letter": {
+            "main": [
+                [
+                    {
+                        "node": "update_sheets",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "update_sheets": {
+            "main": [
+                [
+                    {
+                        "node": "update_supabase",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        },
+        "update_supabase": {
+            "main": [
+                [
+                    {
+                        "node": "send_email",
+                        "type": "main",
+                        "index": 0
+                    }
+                ]
+            ]
+        }
+    },
+    "active": false,
+    "settings": {},
+    "id": "job-search-automation-gemini"
+}
